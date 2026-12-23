@@ -46,7 +46,7 @@ export default function MapHistory({ online, onRestore }: {
 
   async function manage(entry: HistoryEntry, restore: boolean) {
     if (!online || busy !== null || loading) return;
-    if (!restore && !window.confirm(`¿Quitar definitivamente «${entry.map}» del historial? Si queda pendiente de recuperar, se perderá esa copia.`)) return;
+    if (!restore && !window.confirm(`¿Eliminar definitivamente «${entry.map}»? Ya no podrás recuperar esta copia.`)) return;
     setBusy(entry.id);
     setMessage('');
     try {
@@ -56,7 +56,7 @@ export default function MapHistory({ online, onRestore }: {
           : error.code === 'P0002' ? 'Esta entrada ya no está disponible para recuperar.'
           : 'No se pudo completar la acción. Inténtalo de nuevo.');
       } else {
-        setMessage(restore ? 'Mapa recuperado con sus gremios.' : 'Entrada quitada del historial.');
+        setMessage(restore ? 'Mapa recuperado con sus gremios.' : 'Mapa eliminado definitivamente.');
         if (restore) await onRestore();
       }
       await load();
@@ -88,14 +88,14 @@ export default function MapHistory({ online, onRestore }: {
                 <h3>{entry.map}</h3>
                 <p>{entry.entries.map((item) => item.guild_name).filter(Boolean).join(' · ') || 'Sin gremios'}</p>
               </div>
-              <div className="history-actions">
-                {recoverable && <button className="secondary-button" disabled={!online || busy !== null || loading} onClick={() => void manage(entry, true)}>
+              {recoverable && <div className="history-actions">
+                <button className="secondary-button" disabled={!online || busy !== null || loading} onClick={() => void manage(entry, true)}>
                   <RotateCcw size={15} /> Recuperar
-                </button>}
-                <button className="clear-button" disabled={!online || busy !== null || loading} onClick={() => void manage(entry, false)}>
-                  <Trash2 size={15} /> Quitar del historial
                 </button>
-              </div>
+                <button className="clear-button" disabled={!online || busy !== null || loading} onClick={() => void manage(entry, false)}>
+                  <Trash2 size={15} /> Eliminar definitivamente
+                </button>
+              </div>}
             </li>
           );
         })}
