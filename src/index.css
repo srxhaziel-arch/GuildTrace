@@ -776,3 +776,21 @@ button:disabled { transform: none; }
 .history-meta span { color: var(--text); font-weight: 600; }
 .history-entry { min-width: 0; overflow-wrap: anywhere; }
 .history-more { margin: 16px 20px; }
+
+.history-selection {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 0 20px 14px;
+}
+
+.history-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  cursor: pointer;
+}
+
+.history-check input { accent-color: var(--gold); }

@@ -22,7 +22,10 @@ export default function MapHistory({ online, onRestore }: {
   const [entries, setEntries] = useState<HistoryEntry[]>([]);
   const [limit, setLimit] = useState(PAGE_SIZE);
   const [loading, setLoading] = useState(true);
-  const [busy, setBusy] = useState<number | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [selectMode, setSelectMode] = useState(false);
+  const [selected, setSelected] = useState<Set<number>>(new Set());
+  const [allSelected, setAllSelected] = useState(false);
   const [loadError, setLoadError] = useState(false);
   const [message, setMessage] = useState('');
   const load = useCallback(async (signal?: AbortSignal) => {
@@ -44,24 +47,79 @@ export default function MapHistory({ online, onRestore }: {
     return () => controller.abort();
   }, [load, online]);
 
-  async function manage(entry: HistoryEntry, restore: boolean) {
-    if (!online || busy !== null || loading) return;
-    if (!restore && !window.confirm(`¿Eliminar definitivamente «${entry.map}»? Ya no podrás recuperar esta copia.`)) return;
-    setBusy(entry.id);
+  function toggleSelection(id: number) {
+    const next = new Set(selected);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    setAllSelected(false);
+    setSelected(next);
+  }
+
+  async function selectAll() {
+    if (allSelected) {
+      setSelected(new Set());
+      setAllSelected(false);
+      return;
+    }
+    setBusy(true);
     setMessage('');
+    const ids = new Set<number>();
+    let before: number | undefined;
     try {
-      const { error } = await supabase.rpc('guildtrace_manage_history', { p_id: entry.id, p_restore: restore });
-      if (error) {
-        setMessage(error.code === '23505' ? 'Ya hay un mapa activo con ese nombre. Se conservó la copia del historial.'
-          : error.code === 'P0002' ? 'Esta entrada ya no está disponible para recuperar.'
-          : 'No se pudo completar la acción. Inténtalo de nuevo.');
-      } else {
-        setMessage(restore ? 'Mapa recuperado con sus gremios.' : 'Mapa eliminado definitivamente.');
-        if (restore) await onRestore();
+      while (true) {
+        const query = supabase.from('guildtrace_map_history')
+          .select('id').eq('action', 'deleted').is('restored_at', null)
+          .order('id', { ascending: false }).limit(100);
+        const { data, error } = await (before === undefined ? query : query.lt('id', before));
+        if (error) {
+          setMessage('No se pudieron seleccionar todos los mapas. Inténtalo de nuevo.');
+          return;
+        }
+        for (const entry of data) ids.add(entry.id);
+        if (data.length < 100) break;
+        before = data[data.length - 1].id;
       }
+      setSelected(ids);
+      setAllSelected(ids.size > 0);
+      if (!ids.size) setMessage('No hay mapas borrados pendientes de recuperar.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function manage(ids: number[], restore: boolean, name?: string) {
+    if (!online || busy || loading || ids.length === 0) return;
+    const label = name ? `«${name}»` : ids.length === 1 ? 'el mapa seleccionado' : `los ${ids.length} mapas seleccionados`;
+    if (!restore && !window.confirm(`¿Eliminar definitivamente ${label}? Ya no podrás recuperar las copias eliminadas.`)) return;
+    setBusy(true);
+    setMessage('');
+    const done = new Set<number>();
+    let conflicts = 0;
+    let unavailable = 0;
+    try {
+      for (const id of ids) {
+        const { error } = await supabase.rpc('guildtrace_manage_history', { p_id: id, p_restore: restore });
+        if (!error) done.add(id);
+        else if (error.code === '23505') conflicts++;
+        else if (error.code === 'P0002') unavailable++;
+      }
+      setSelected((previous) => new Set(Array.from(previous).filter((id) => !done.has(id))));
+      setAllSelected(false);
+      const failureCount = ids.length - done.size;
+      const result = done.size === 1
+        ? restore ? '1 mapa recuperado.' : '1 mapa eliminado definitivamente.'
+        : restore ? `${done.size} mapas recuperados.` : `${done.size} mapas eliminados definitivamente.`;
+      const details = [
+        done.size ? result : '',
+        conflicts ? `${conflicts} sin recuperar porque ya hay mapas activos con esos nombres.` : '',
+        unavailable ? `${unavailable} ya no están disponibles para recuperar.` : '',
+        failureCount > conflicts + unavailable ? 'Algunas acciones fallaron. Puedes volver a intentarlo.' : '',
+      ];
+      setMessage(details.filter(Boolean).join(' '));
+      if (restore && done.size) await onRestore();
       await load();
     } finally {
-      setBusy(null);
+      setBusy(false);
     }
   }
 
@@ -71,8 +129,27 @@ export default function MapHistory({ online, onRestore }: {
         <h2 id="history-title">Historial de mapas</h2>
         <p>Consulta los mapas agregados, borrados y recuperados.</p>
       </header>
+      <div className="history-selection">
+        {selectMode ? <>
+          <button className="secondary-button" disabled={!online || loading || busy} onClick={() => void selectAll()}>
+            {allSelected ? 'Deseleccionar todo' : 'Seleccionar todo'}
+          </button>
+          <span role="status">{selected.size} {selected.size === 1 ? 'seleccionado' : 'seleccionados'}</span>
+          <button className="secondary-button" disabled={!online || loading || busy || !selected.size} onClick={() => void manage([...selected], true)}>
+            <RotateCcw size={15} /> Recuperar seleccionados
+          </button>
+          <button className="clear-button" disabled={!online || loading || busy || !selected.size} onClick={() => void manage([...selected], false)}>
+            <Trash2 size={15} /> Eliminar definitivamente
+          </button>
+          <button className="clear-button" disabled={busy} onClick={() => {
+            setSelectMode(false);
+            setSelected(new Set());
+            setAllSelected(false);
+          }}>Cancelar selección</button>
+        </> : <button className="secondary-button" disabled={loading || busy} onClick={() => setSelectMode(true)}>Seleccionar mapas</button>}
+      </div>
       <div role="status" className={message ? 'history-message' : 'sr-only'}>{message}</div>
-      {loadError && <p role="alert" className="history-message">No se pudo cargar el historial. <button className="secondary-button" disabled={!online || loading || busy !== null} onClick={() => void load()}>Reintentar</button></p>}
+      {loadError && <p role="alert" className="history-message">No se pudo cargar el historial. <button className="secondary-button" disabled={!online || loading || busy} onClick={() => void load()}>Reintentar</button></p>}
       {loading && <p role="status" className="history-message">Cargando historial…</p>}
       {!loading && !loadError && entries.length === 0 && <p className="history-message">Todavía no hay movimientos registrados.</p>}
       <ul className="history-list" aria-busy={loading}>
@@ -88,11 +165,15 @@ export default function MapHistory({ online, onRestore }: {
                 <h3>{entry.map}</h3>
                 <p>{entry.entries.map((item) => item.guild_name).filter(Boolean).join(' · ') || 'Sin gremios'}</p>
               </div>
-              {recoverable && <div className="history-actions">
-                <button className="secondary-button" disabled={!online || busy !== null || loading} onClick={() => void manage(entry, true)}>
+              {recoverable && selectMode && <label className="history-check">
+                <input type="checkbox" checked={selected.has(entry.id)} disabled={busy || loading} onChange={() => toggleSelection(entry.id)} />
+                <span>Seleccionar<span className="sr-only"> {entry.map}</span></span>
+              </label>}
+              {recoverable && !selectMode && <div className="history-actions">
+                <button className="secondary-button" disabled={!online || busy || loading} onClick={() => void manage([entry.id], true, entry.map)}>
                   <RotateCcw size={15} /> Recuperar
                 </button>
-                <button className="clear-button" disabled={!online || busy !== null || loading} onClick={() => void manage(entry, false)}>
+                <button className="clear-button" disabled={!online || busy || loading} onClick={() => void manage([entry.id], false, entry.map)}>
                   <Trash2 size={15} /> Eliminar definitivamente
                 </button>
               </div>}
@@ -100,7 +181,7 @@ export default function MapHistory({ online, onRestore }: {
           );
         })}
       </ul>
-      {entries.length > limit && <button className="secondary-button history-more" disabled={!online || loading || busy !== null} onClick={() => setLimit(limit + PAGE_SIZE)}>Ver más</button>}
+      {entries.length > limit && <button className="secondary-button history-more" disabled={!online || loading || busy} onClick={() => setLimit(limit + PAGE_SIZE)}>Ver más</button>}
     </section>
   );
 }
