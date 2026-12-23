@@ -2,6 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   ListChecks,
+  History,
+  Map as MapIcon,
+  Users,
   WifiOff,
   Loader2,
   Pencil,
@@ -448,7 +451,7 @@ function App() {
                 width={38}
                 height={38}
                 decoding="async"
-                alt="GuildTrace"
+                alt=""
                 className="brand-logo"
               />
             </div>
@@ -456,6 +459,10 @@ function App() {
               <h1>GuildTrace</h1>
             </div>
           </div>
+          <nav className="view-switch" aria-label="Secciones de GuildTrace">
+            <button className="secondary-button" aria-pressed={!showHistory} disabled={busy} onClick={() => setShowHistory(false)}><MapIcon size={17} aria-hidden="true" /> Mapas</button>
+            <button className="secondary-button" aria-pressed={showHistory} disabled={busy} onClick={() => setShowHistory(true)}><History size={17} aria-hidden="true" /> Historial</button>
+          </nav>
           {(!online || dataError || saving || dirty || saveStatus === 'saved') && (
             <div className={`connection-status ${!online || dataError ? 'connection-warning' : ''}`} role="status">
               {!online ? <WifiOff size={16} /> : saving ? <Loader2 size={16} className="spin" /> : !dirty && saveStatus === 'saved' ? <Check size={16} /> : null}
@@ -470,27 +477,26 @@ function App() {
           </div>
         )}
 
-        <nav className="view-switch" aria-label="Secciones de GuildTrace">
-          <button className="secondary-button" aria-pressed={!showHistory} disabled={busy} onClick={() => setShowHistory(false)}>Mapas</button>
-          <button className="secondary-button" aria-pressed={showHistory} disabled={busy} onClick={() => setShowHistory(true)}>Historial</button>
-        </nav>
         {showHistory ? <MapHistory online={online} onRestore={loadAll} /> : <>
-        <section className="page-heading" aria-label="Resumen de mapas y gremios">
+        <section className="page-heading" aria-labelledby="maps-title">
           <div className="heading-tools">
-            <div className="summary-stats" role="status" aria-label="Resumen de resultados">
-              <div className="stat-card">
-                <span>{search.trim() ? `MAPAS · DE ${data.length}` : 'MAPAS'}</span>
-                <strong>{loading ? '…' : filteredData.length}</strong>
-              </div>
-              <div className="stat-card">
-                <span>GREMIOS</span>
-                <strong>{loading ? '…' : filteredData.reduce((sum, item) => sum + item.visibleGuilds.length, 0)}</strong>
-              </div>
-            </div>
+            <h2 id="maps-title">Mapas</h2>
             <button className="primary-button" onClick={beginAdd} disabled={busy} aria-haspopup="dialog" aria-controls="map-editor">
               <Plus size={17} /> Agregar mapa
             </button>
           </div>
+            <div className="summary-stats" role="status" aria-label="Resumen de resultados">
+              <div className="stat-card">
+                <MapIcon size={19} aria-hidden="true" />
+                <span>{search.trim() ? `Mapas de ${data.length}` : 'Mapas'}</span>
+                <strong>{loading ? '…' : filteredData.length}</strong>
+              </div>
+              <div className="stat-card">
+                <Users size={19} aria-hidden="true" />
+                <span>Gremios</span>
+                <strong>{loading ? '…' : filteredData.reduce((sum, item) => sum + item.visibleGuilds.length, 0)}</strong>
+              </div>
+            </div>
         </section>
 
         <section className="content-card" aria-busy={loading}>

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { RotateCcw, Trash2 } from 'lucide-react';
+import { History, ListChecks, Plus, RotateCcw, Trash2 } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 
 type HistoryEntry = {
@@ -12,6 +12,7 @@ type HistoryEntry = {
 };
 
 const labels = { added: 'Agregado', deleted: 'Borrado', restored: 'Recuperado' };
+const statusIcons = { added: Plus, deleted: Trash2, restored: RotateCcw };
 const PAGE_SIZE = 25;
 const dateFormat = new Intl.DateTimeFormat('es', { dateStyle: 'medium', timeStyle: 'short' });
 
@@ -127,7 +128,6 @@ export default function MapHistory({ online, onRestore }: {
     <section className="content-card history-panel" aria-labelledby="history-title">
       <header className="history-heading">
         <h2 id="history-title">Historial de mapas</h2>
-        <p>Consulta los mapas agregados, borrados y recuperados.</p>
       </header>
       <div className="history-selection">
         {selectMode ? <>
@@ -138,7 +138,7 @@ export default function MapHistory({ online, onRestore }: {
           <button className="secondary-button" disabled={!online || loading || busy || !selected.size} onClick={() => void manage([...selected], true)}>
             <RotateCcw size={15} /> Recuperar seleccionados
           </button>
-          <button className="clear-button" disabled={!online || loading || busy || !selected.size} onClick={() => void manage([...selected], false)}>
+          <button className="clear-button history-danger" disabled={!online || loading || busy || !selected.size} onClick={() => void manage([...selected], false)}>
             <Trash2 size={15} /> Eliminar definitivamente
           </button>
           <button className="clear-button" disabled={busy} onClick={() => {
@@ -146,20 +146,23 @@ export default function MapHistory({ online, onRestore }: {
             setSelected(new Set());
             setAllSelected(false);
           }}>Cancelar selección</button>
-        </> : <button className="secondary-button" disabled={loading || busy} onClick={() => setSelectMode(true)}>Seleccionar mapas</button>}
+        </> : <button className="secondary-button" disabled={loading || busy} onClick={() => setSelectMode(true)}><ListChecks size={16} aria-hidden="true" /> Seleccionar mapas</button>}
       </div>
       <div role="status" className={message ? 'history-message' : 'sr-only'}>{message}</div>
       {loadError && <p role="alert" className="history-message">No se pudo cargar el historial. <button className="secondary-button" disabled={!online || loading || busy} onClick={() => void load()}>Reintentar</button></p>}
       {loading && <p role="status" className="history-message">Cargando historial…</p>}
-      {!loading && !loadError && entries.length === 0 && <p className="history-message">Todavía no hay movimientos registrados.</p>}
+      {!loading && !loadError && entries.length === 0 && <div className="history-empty"><History size={25} aria-hidden="true" /><p>Todavía no hay movimientos registrados.</p></div>}
       <ul className="history-list" aria-busy={loading}>
         {entries.slice(0, limit).map((entry) => {
           const recoverable = entry.action === 'deleted' && !entry.restored_at;
+          const status = entry.restored_at ? 'restored' : entry.action;
+          const StatusIcon = statusIcons[status];
           return (
-            <li key={entry.id}>
+            <li key={entry.id} className={selected.has(entry.id) ? 'history-selected' : undefined}>
+              <span className={`history-icon history-${status}`}><StatusIcon size={17} aria-hidden="true" /></span>
               <div className="history-entry">
                 <div className="history-meta">
-                  <span>{entry.restored_at ? 'Borrado · Recuperado' : labels[entry.action]}</span>
+                  <span className={`history-badge history-${status}`}>{entry.restored_at ? 'Borrado · Recuperado' : labels[entry.action]}</span>
                   <time dateTime={entry.created_at}>{dateFormat.format(new Date(entry.created_at))}</time>
                 </div>
                 <h3>{entry.map}</h3>
@@ -173,7 +176,7 @@ export default function MapHistory({ online, onRestore }: {
                 <button className="secondary-button" disabled={!online || busy || loading} onClick={() => void manage([entry.id], true, entry.map)}>
                   <RotateCcw size={15} /> Recuperar
                 </button>
-                <button className="clear-button" disabled={!online || busy || loading} onClick={() => void manage([entry.id], false, entry.map)}>
+                <button className="clear-button history-danger" disabled={!online || busy || loading} onClick={() => void manage([entry.id], false, entry.map)}>
                   <Trash2 size={15} /> Eliminar definitivamente
                 </button>
               </div>}
