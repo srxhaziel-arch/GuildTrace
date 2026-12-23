@@ -444,7 +444,7 @@ function App() {
               <div id="guild-bulk-input" hidden={!bulkOpen} className="guild-bulk-input">
                 <label htmlFor="guild-bulk-text">Separa los nombres con comas o saltos de línea.</label>
                 <textarea id="guild-bulk-text" ref={bulkInput} rows={3} value={bulkGuilds}
-                  placeholder="ifures, free ber, smogg" onChange={(event) => setBulkGuilds(event.target.value)} />
+                  onChange={(event) => setBulkGuilds(event.target.value)} />
                 <div className="guild-bulk-actions">
                   <button type="button" className="secondary-button" disabled={!bulkGuilds.trim()} onClick={addPastedGuilds}>Añadir a la lista</button>
                   <button type="button" className="clear-button" onClick={() => {
