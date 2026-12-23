@@ -944,7 +944,6 @@ th { color: var(--muted); }
   .history-period { min-height: 44px; }
 }
 
-.guild-bulk { margin-bottom: 12px; }
 .guild-bulk-input {
   margin-top: 8px;
   padding: 12px;

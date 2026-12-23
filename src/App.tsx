@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
-  ClipboardPaste,
   ListChecks,
   History,
   Map as MapIcon,
@@ -433,30 +432,6 @@ function App() {
           <div>
             <div className="field-label">Gremios <span className="field-count">{guilds.length}</span></div>
             <p className="field-hint">Se mostrarán en este mismo orden.</p>
-            <div className="guild-bulk">
-              <button type="button" className="secondary-button" aria-expanded={bulkOpen} aria-controls="guild-bulk-input"
-                onClick={() => {
-                  setBulkOpen(!bulkOpen);
-                  if (!bulkOpen) requestAnimationFrame(() => bulkInput.current?.focus());
-                }}>
-                <ClipboardPaste size={16} aria-hidden="true" /> Pegar lista de gremios
-              </button>
-              <div id="guild-bulk-input" hidden={!bulkOpen} className="guild-bulk-input">
-                <label htmlFor="guild-bulk-text">Separa los nombres con comas o saltos de línea.</label>
-                <textarea id="guild-bulk-text" ref={bulkInput} rows={3} value={bulkGuilds}
-                  onChange={(event) => setBulkGuilds(event.target.value)} />
-                <div className="guild-bulk-actions">
-                  <button type="button" className="secondary-button" disabled={!bulkGuilds.trim()} onClick={addPastedGuilds}>Añadir a la lista</button>
-                  <button type="button" className="clear-button" onClick={() => {
-                    setBulkGuilds('');
-                    setBulkOpen(false);
-                    setBulkMessage('');
-                    setFormError('');
-                  }}>Cancelar</button>
-                </div>
-              </div>
-              <p className={bulkMessage ? 'field-hint guild-bulk-status' : 'sr-only'} role="status">{bulkMessage}</p>
-            </div>
             {guilds.map((guild, index) => (
               <div className="guild-input-row" key={index}>
                 <input
@@ -484,12 +459,30 @@ function App() {
                 )}
               </div>
             ))}
-            <button type="button" className="add-guild" onClick={() => {
-              setGuilds([...guilds, { name: '' }]);
-              requestAnimationFrame(() => guildInputs.current[guilds.length]?.focus());
-            }}>
-              <Plus size={15} /> Agregar otro gremio
-            </button>
+            <div className="guild-bulk">
+              <button type="button" className="add-guild" aria-expanded={bulkOpen} aria-controls="guild-bulk-input"
+                onClick={() => {
+                  setBulkOpen(!bulkOpen);
+                  if (!bulkOpen) requestAnimationFrame(() => bulkInput.current?.focus());
+                }}>
+                <Plus size={15} aria-hidden="true" /> Agregar gremios
+              </button>
+              <div id="guild-bulk-input" hidden={!bulkOpen} className="guild-bulk-input">
+                <label htmlFor="guild-bulk-text">Separa los nombres con comas o saltos de línea.</label>
+                <textarea id="guild-bulk-text" ref={bulkInput} rows={3} value={bulkGuilds}
+                  onChange={(event) => setBulkGuilds(event.target.value)} />
+                <div className="guild-bulk-actions">
+                  <button type="button" className="secondary-button" disabled={!bulkGuilds.trim()} onClick={addPastedGuilds}>Añadir a la lista</button>
+                  <button type="button" className="clear-button" onClick={() => {
+                    setBulkGuilds('');
+                    setBulkOpen(false);
+                    setBulkMessage('');
+                    setFormError('');
+                  }}>Cancelar</button>
+                </div>
+              </div>
+              <p className={bulkMessage ? 'field-hint guild-bulk-status' : 'sr-only'} role="status">{bulkMessage}</p>
+            </div>
           </div>
         </div>
         <div className="editor-footer">
