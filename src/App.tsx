@@ -11,6 +11,7 @@ import {
   X,
 } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
+import MapHistory from './MapHistory';
 
 type Guild = { name: string };
 type MapEntry = {
@@ -61,6 +62,7 @@ function LoadingMaps() {
 function App() {
   const [data, setData] = useState<MapEntry[]>([]);
   const [loading, setLoading] = useState(true);
+  const [showHistory, setShowHistory] = useState(false);
   const [search, setSearch] = useState('');
   const [editingMap, setEditingMap] = useState<string | null>(null);
   const [editorOpen, setEditorOpen] = useState(false);
@@ -289,31 +291,21 @@ function App() {
     const lastEdited = new Date().toLocaleString('es-ES');
 
     try {
-      const rowsToInsert = cleanGuilds.map((g) => ({
-        map: name,
-        guild_name: g.name,
-        guild_type: 'HO',
-        alliance_name: null,
-        tier: null,
-        calidad: null,
-        lastEdited: lastEdited,
-        radar: RADAR_KEY,
-      }));
-
-      if (editingMap) {
-        const { error } = await supabase
-          .from('mapas_hideouts')
-          .delete()
-          .eq('map', editingMap)
-          .eq('radar', RADAR_KEY);
-        if (error) throw error;
+      const { error } = await supabase.rpc('guildtrace_save_map', {
+        p_previous: editingMap,
+        p_map: name,
+        p_guilds: cleanGuilds.map((guild) => guild.name),
+        p_edited: lastEdited,
+      });
+      if (error?.code === '23505') {
+        setFormError('Ya existe un mapa con ese nombre. Abre su ficha para editarlo.');
+        return;
       }
-
-      const { error: insError } = await supabase
-        .from('mapas_hideouts')
-        .insert(rowsToInsert);
-
-      if (insError) throw insError;
+      if (error?.code === 'P0002') {
+        setFormError('El mapa ya no está activo. Revisa el historial antes de volver a agregarlo.');
+        return;
+      }
+      if (error) throw error;
 
       flash(editingMap ? 'Mapa actualizado' : 'Mapa agregado');
       clearForm();
@@ -333,21 +325,19 @@ function App() {
     const hiddenCount = selected.size - visibleSelectionCount;
     const hiddenNote = hiddenCount ? ` ${hiddenCount} no aparecen en la búsqueda actual.` : '';
     const description = selected.size === 1 ? 'el mapa seleccionado' : `los ${selected.size} mapas seleccionados`;
-    if (!window.confirm(`¿Eliminar ${description}?${hiddenNote}`)) return;
+    if (!window.confirm(`¿Mover al historial ${description}?${hiddenNote} Podrás recuperarlo o quitarlo definitivamente desde allí.`)) return;
     setDeleting(true);
-    const maps = Array.from(selected);
-    const { error } = await supabase
-      .from('mapas_hideouts')
-      .delete()
-      .in('map', maps)
-      .eq('radar', RADAR_KEY);
+    const { data: deletedCount, error } = await supabase.rpc('guildtrace_delete_maps', {
+      p_maps: Array.from(selected),
+    });
     setDeleting(false);
     if (error) {
-      flash('No se pudieron eliminar los mapas');
+      flash('No se pudieron mover los mapas al historial.');
       return;
     }
     clearForm();
-    flash(`${maps.length} mapa(s) eliminado(s)`);
+    flash(deletedCount === 1 ? 'Mapa movido al historial.' : deletedCount > 1
+      ? `${deletedCount} mapas movidos al historial.` : 'Los mapas seleccionados ya no están activos.');
     setSelected(new Set());
     setSelectMode(false);
     await loadAll();
@@ -480,6 +470,11 @@ function App() {
           </div>
         )}
 
+        <nav className="view-switch" aria-label="Secciones de GuildTrace">
+          <button className="secondary-button" aria-pressed={!showHistory} disabled={busy} onClick={() => setShowHistory(false)}>Mapas</button>
+          <button className="secondary-button" aria-pressed={showHistory} disabled={busy} onClick={() => setShowHistory(true)}>Historial</button>
+        </nav>
+        {showHistory ? <MapHistory online={online} onRestore={loadAll} /> : <>
         <section className="page-heading" aria-label="Resumen de mapas y gremios">
           <div className="heading-tools">
             <div className="summary-stats" role="status" aria-label="Resumen de resultados">
@@ -523,7 +518,7 @@ function App() {
                   onClick={deleteSelected}
                   disabled={selected.size === 0 || busy || !online}
                 >
-                  <Trash2 size={15} /> {deleting ? 'Eliminando…' : `Eliminar (${selected.size})`}
+                  <Trash2 size={15} /> {deleting ? 'Moviendo…' : `Mover al historial (${selected.size})`}
                 </button>
                 <button className="clear-button cancel-select-button" onClick={exitSelectMode} disabled={busy}>
                   <X size={15} /> Cancelar
@@ -636,6 +631,7 @@ function App() {
             )}
           </div>
         </section>
+        </>}
       </main>
       <dialog
         ref={editorDialog}
