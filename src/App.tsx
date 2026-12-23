@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
+  ListChecks,
   WifiOff,
   Loader2,
   Pencil,
@@ -20,6 +21,10 @@ type MapEntry = {
 };
 
 const RADAR_KEY = 'black-zone';
+
+function searchText(value: string) {
+  return value.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLocaleLowerCase('es').trim();
+}
 
 function toDbGuilds(guilds: Guild[]) {
   return guilds.filter((g) => g.name.trim()).map((g) => ({
@@ -59,6 +64,11 @@ function App() {
   const [search, setSearch] = useState('');
   const [editingMap, setEditingMap] = useState<string | null>(null);
   const [editorOpen, setEditorOpen] = useState(false);
+  const searchInput = useRef<HTMLInputElement>(null);
+  const mapInput = useRef<HTMLInputElement>(null);
+  const guildInputs = useRef<(HTMLInputElement | null)[]>([]);
+  const noticeTimeout = useRef<number>();
+  const [formError, setFormError] = useState('');
   const editorDialog = useRef<HTMLDialogElement>(null);
   const [mapName, setMapName] = useState('');
   const [guilds, setGuilds] = useState<Guild[]>([{ name: '' }]);
@@ -100,6 +110,7 @@ function App() {
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     dialog.showModal();
+    mapInput.current?.focus();
     return () => {
       dialog.close();
       document.body.style.overflow = previousOverflow;
@@ -107,21 +118,33 @@ function App() {
   }, [editorOpen]);
 
   const filteredData = useMemo(() => {
-    const query = search.trim().toLowerCase();
+    const query = searchText(search);
     return data.flatMap((item) => {
-      const matchesMap = !query || item.map.toLowerCase().includes(query);
+      const matchesMap = !query || searchText(item.map).includes(query);
       const visibleGuilds = matchesMap
         ? item.guilds
-        : item.guilds.filter((guild) => guild.name.toLowerCase().includes(query));
+        : item.guilds.filter((guild) => searchText(guild.name).includes(query));
       return matchesMap || visibleGuilds.length ? [{ ...item, visibleGuilds }] : [];
     });
   }, [data, search]);
+
+  const visibleSelectionCount = filteredData.filter((item) => selected.has(item.id)).length;
+  const allVisibleSelected = filteredData.length > 0 && visibleSelectionCount === filteredData.length;
+
+  const flash = useCallback((message: string) => {
+    window.clearTimeout(noticeTimeout.current);
+    setNotice(message);
+    noticeTimeout.current = window.setTimeout(() => setNotice(''), 4000);
+  }, []);
+
+  useEffect(() => () => window.clearTimeout(noticeTimeout.current), []);
 
   const loadAll = useCallback(async () => {
     const { data: rows, error } = await supabase
       .from('mapas_hideouts')
       // El id secuencial conserva el orden de inserción de los gremios, también al recargar.
-      .select('map, guild_name, guild_type, lastEdited, radar')
+      .select('map, guild_name, lastEdited')
+      .eq('radar', RADAR_KEY)
       .order('id', { ascending: true });
 
     if (error) {
@@ -130,34 +153,25 @@ function App() {
       return;
     }
 
-    const mapDict: Record<string, MapEntry> = {};
+    const mapDict = new Map<string, MapEntry>();
     const grouped: MapEntry[] = [];
 
     for (const row of rows ?? []) {
-      if (row.radar !== RADAR_KEY) continue;
-      const mapNameStr = row.map;
-      if (!mapNameStr) continue;
-
-      if (!mapDict[mapNameStr]) {
-        mapDict[mapNameStr] = {
-          id: mapNameStr,
-          map: mapNameStr,
-          guilds: [],
-          lastEdited: row.lastEdited ?? undefined,
-        };
-        grouped.push(mapDict[mapNameStr]);
+      if (!row.map) continue;
+      let entry = mapDict.get(row.map);
+      if (!entry) {
+        entry = { id: row.map, map: row.map, guilds: [], lastEdited: row.lastEdited ?? undefined };
+        mapDict.set(row.map, entry);
+        grouped.push(entry);
       }
-
-      if (row.guild_name) {
-        mapDict[mapNameStr].guilds.push({ name: row.guild_name });
-      }
+      if (row.guild_name) entry.guilds.push({ name: row.guild_name });
     }
 
     grouped.sort((a, b) => a.map.localeCompare(b.map, 'es', { sensitivity: 'base' }));
 
     setData(grouped);
     setDataError(false);
-  }, []);
+  }, [flash]);
 
   useEffect(() => {
     let mounted = true;
@@ -191,13 +205,9 @@ function App() {
     document.documentElement.classList.add('dark');
   }, []);
 
-  function flash(message: string) {
-    setNotice(message);
-    window.setTimeout(() => setNotice(''), 4000);
-  }
-
   function clearForm() {
     setEditorOpen(false);
+    setFormError('');
     setFormBaseline(JSON.stringify(['', [{ name: '' }]]));
     setEditingMap(null);
     setMapName('');
@@ -215,10 +225,20 @@ function App() {
     }
   }
 
-  function changeView(change: () => void) {
-    if (editingMap && !canLeaveForm()) return;
-    if (editingMap) clearForm();
-    change();
+  function clearSearch() {
+    setSearch('');
+    searchInput.current?.focus();
+  }
+
+  function toggleVisibleSelection() {
+    setSelected((previous) => {
+      const next = new Set(previous);
+      for (const item of filteredData) {
+        if (allVisibleSelected) next.delete(item.id);
+        else next.add(item.id);
+      }
+      return next;
+    });
   }
 
   function beginAdd() {
@@ -241,15 +261,27 @@ function App() {
     setNotice('');
     setEditingMap(item.id);
     setMapName(item.map);
-    setGuilds(item.guilds.length ? item.guilds : [{ name: '' }]);
+    setGuilds(initialGuilds);
   }
 
   async function saveEntry() {
     if (busy || !online) return;
     const name = mapName.trim();
     const cleanGuilds = toDbGuilds(guilds);
-    if (!name || !cleanGuilds.length) {
-      flash(!name ? 'Escribe el nombre del mapa' : 'Agrega al menos un gremio');
+    setFormError('');
+    if (!name) {
+      setFormError('Escribe el nombre del mapa.');
+      mapInput.current?.focus();
+      return;
+    }
+    if (!cleanGuilds.length) {
+      setFormError('Agrega al menos un gremio.');
+      guildInputs.current[0]?.focus();
+      return;
+    }
+    if (data.some((item) => item.id !== editingMap && searchText(item.map) === searchText(name))) {
+      setFormError('Ya existe un mapa con ese nombre. Abre su ficha para editarlo.');
+      mapInput.current?.focus();
       return;
     }
     setSaving(true);
@@ -268,17 +300,15 @@ function App() {
         radar: RADAR_KEY,
       }));
 
-      // Limpia entradas anteriores si estamos editando o sobrescribiendo el mapa
-      const targetMapToDelete = editingMap || name;
-      const { error: delError } = await supabase
-        .from('mapas_hideouts')
-        .delete()
-        .eq('map', targetMapToDelete)
-        .eq('radar', RADAR_KEY);
+      if (editingMap) {
+        const { error } = await supabase
+          .from('mapas_hideouts')
+          .delete()
+          .eq('map', editingMap)
+          .eq('radar', RADAR_KEY);
+        if (error) throw error;
+      }
 
-      if (delError) throw delError;
-
-      // Inserción directa en la tabla de Supabase (evita la función RPC defectuosa)
       const { error: insError } = await supabase
         .from('mapas_hideouts')
         .insert(rowsToInsert);
@@ -300,7 +330,10 @@ function App() {
   async function deleteSelected() {
     if (!selected.size || busy || !online) return;
     if (dirty && !canLeaveForm()) return;
-    if (!window.confirm(`¿Eliminar ${selected.size} mapa(s) seleccionado(s)?`)) return;
+    const hiddenCount = selected.size - visibleSelectionCount;
+    const hiddenNote = hiddenCount ? ` ${hiddenCount} no aparecen en la búsqueda actual.` : '';
+    const description = selected.size === 1 ? 'el mapa seleccionado' : `los ${selected.size} mapas seleccionados`;
+    if (!window.confirm(`¿Eliminar ${description}?${hiddenNote}`)) return;
     setDeleting(true);
     const maps = Array.from(selected);
     const { error } = await supabase
@@ -335,14 +368,13 @@ function App() {
   }
 
   const editor = (
-    <section className="editor-card" aria-label={editingMap ? `Editar ${editingMap}` : 'Agregar mapa'}>
+    <form className="editor-card" onSubmit={(event) => { event.preventDefault(); void saveEntry(); }}>
       <fieldset disabled={busy} className="editor-fields">
         <div className="editor-title">
           <div>
-            <div className="eyebrow">GESTIÓN DE DATOS</div>
-            <h2>{editingMap ? 'Editar mapa' : 'Agregar mapa'}</h2>
+            <h2 id="map-editor-title">{editingMap ? 'Editar mapa' : 'Agregar mapa'}</h2>
           </div>
-          <button className="clear-button" onClick={resetForm} aria-label="Cerrar formulario">
+          <button type="button" className="clear-button" onClick={resetForm} aria-label="Cerrar formulario">
             <X size={15} /> Cerrar
           </button>
         </div>
@@ -350,6 +382,7 @@ function App() {
           <label>
             Nombre del mapa
             <input
+              ref={mapInput}
               value={mapName}
               onChange={(event) => setMapName(event.target.value)}
               placeholder="Ej. Avalancha Ravine"
@@ -361,6 +394,7 @@ function App() {
             {guilds.map((guild, index) => (
               <div className="guild-input-row" key={index}>
                 <input
+                  ref={(input) => { guildInputs.current[index] = input; }}
                   aria-label={`Gremio ${index + 1}`}
                   value={guild.name}
                   onChange={(event) =>
@@ -374,37 +408,41 @@ function App() {
                 />
                 {guilds.length > 1 && (
                   <button
+                    type="button"
                     className="remove-button"
                     onClick={() => setGuilds(guilds.filter((_, itemIndex) => itemIndex !== index))}
-                    aria-label="Quitar gremio"
+                    aria-label={`Quitar gremio ${index + 1}`}
                   >
                     <X size={16} />
                   </button>
                 )}
               </div>
             ))}
-            <button className="add-guild" onClick={() => setGuilds([...guilds, { name: '' }])}>
+            <button type="button" className="add-guild" onClick={() => {
+              setGuilds([...guilds, { name: '' }]);
+              requestAnimationFrame(() => guildInputs.current[guilds.length]?.focus());
+            }}>
               <Plus size={15} /> Agregar otro gremio
             </button>
           </div>
         </div>
         <div className="editor-footer">
           <div className="editor-actions">
-            <button className="primary-button" onClick={saveEntry} disabled={busy || !online}>
+            <button type="submit" className="primary-button" disabled={busy || !online}>
               {saving ? <Loader2 size={17} className="spin" /> : <Plus size={17} />}{' '}
               {saving ? 'Guardando…' : editingMap ? 'Guardar cambios' : 'Agregar'}
             </button>
-            <button className="clear-button" onClick={resetForm}>
+            <button type="button" className="clear-button" onClick={resetForm}>
               Cancelar
             </button>
           </div>
           <p className="form-status" role="status">
             {!online ? 'Sin conexión. Tu edición sigue abierta; espera a reconectar para guardar.' : saving ? 'Guardando cambios…' : saveStatus === 'error' ? 'No se pudo guardar. Tus cambios siguen en el formulario.' : dirty ? 'Cambios sin guardar' : saveStatus === 'saved' ? 'Cambios guardados' : 'Completa los datos del mapa.'}
           </p>
-          {notice && <p className="form-notice" role="alert">{notice}</p>}
+          {formError && <p className="form-notice" role="alert">{formError}</p>}
         </div>
       </fieldset>
-    </section>
+    </form>
   );
 
   return (
@@ -463,14 +501,20 @@ function App() {
         <section className="content-card" aria-busy={loading}>
           <div className="toolbar">
             <div className="search-wrap">
-              <Search size={18} />
+              <Search size={18} aria-hidden="true" />
               <input
+                ref={searchInput}
                 value={search}
-                onChange={(event) => changeView(() => setSearch(event.target.value))}
+                onChange={(event) => setSearch(event.target.value)}
                 aria-label="Buscar mapa o gremio"
                 disabled={busy}
-                placeholder="Buscar mapa o gremio..."
+                placeholder="Buscar mapa o gremio…"
               />
+              {search && (
+                <button className="search-clear" onClick={clearSearch} disabled={busy} aria-label="Limpiar búsqueda">
+                  <X size={17} aria-hidden="true" />
+                </button>
+              )}
             </div>
             {selectMode ? (
               <>
@@ -487,12 +531,20 @@ function App() {
               </>
             ) : (
               <button className="secondary-button" onClick={() => { if (canLeaveForm()) { clearForm(); setSelectMode(true); } }} disabled={busy}>
-                <Trash2 size={15} /> Eliminar
+                <ListChecks size={16} /> Seleccionar mapas
               </button>
             )}
           </div>
           {selectMode && (
-            <p className="selection-hint">Pulsa en cualquier parte de una fila para seleccionar o quitar la selección del mapa.</p>
+            <div className="selection-bar">
+              <button className="secondary-button" onClick={toggleVisibleSelection} disabled={busy || !filteredData.length}>
+                {allVisibleSelected ? 'Deseleccionar visibles' : 'Seleccionar visibles'}
+              </button>
+              <span role="status">
+                {selected.size} {selected.size === 1 ? 'mapa seleccionado' : 'mapas seleccionados'}
+                {selected.size > visibleSelectionCount && ` · ${selected.size - visibleSelectionCount} fuera de la búsqueda`}
+              </span>
+            </div>
           )}
           <div className="table-wrap">
             {loading ? (
@@ -554,6 +606,7 @@ function App() {
                             else beginEdit(item);
                           }}
                           title={selectMode ? 'Seleccionar mapa para eliminar' : 'Editar mapa'}
+                          aria-label={selectMode ? undefined : `Editar ${item.map}`}
                           aria-pressed={selectMode ? selected.has(item.id) : undefined}
                           aria-haspopup={selectMode ? undefined : 'dialog'}
                           aria-controls={selectMode ? undefined : 'map-editor'}
@@ -572,6 +625,9 @@ function App() {
                             ? 'Prueba con otro término de búsqueda.'
                             : 'Pulsa «Agregar mapa» para registrar el primero.'}
                         </span>
+                        {search.trim() && !(dataError && !data.length) && (
+                          <button className="secondary-button" onClick={clearSearch}>Limpiar búsqueda</button>
+                        )}
                       </td>
                     </tr>
                   )}
@@ -585,12 +641,12 @@ function App() {
         ref={editorDialog}
         id="map-editor"
         className="map-editor-dialog"
-        aria-label={editingMap ? 'Editar mapa' : 'Agregar mapa'}
+        aria-labelledby="map-editor-title"
         onCancel={(event) => { event.preventDefault(); resetForm(); }}
       >
         {editorOpen && editor}
       </dialog>
-      {notice && <div className="toast">{notice}</div>}
+      {!editorOpen && <div className={notice ? 'toast' : 'sr-only'} role="status">{notice}</div>}
     </div>
   );
 }

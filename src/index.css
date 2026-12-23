@@ -204,7 +204,8 @@ button {
 }
 
 .search-wrap input {
-  width: 100%;
+  flex: 1;
+  min-width: 0;
   height: 38px;
   border: 0;
   outline: 0;
@@ -253,14 +254,6 @@ tbody tr:hover {
 
 tbody tr:last-child td {
   border-bottom: 0;
-}
-
-.selection-hint {
-  margin: 0;
-  padding: 12px 20px;
-  color: var(--muted);
-  font-size: 12px;
-  border-bottom: 1px solid var(--line);
 }
 
 .row-selectable {
@@ -732,4 +725,33 @@ button:disabled { transform: none; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
   .skeleton { animation: none; background: #202d3a; }
+}
+
+.search-clear {
+  display: inline-grid;
+  flex: 0 0 36px;
+  min-height: 36px;
+  place-items: center;
+  color: var(--text);
+  border-radius: 6px;
+}
+
+.search-clear:hover, .search-clear:focus-visible {
+  background: #d4ad4c1a;
+}
+
+.selection-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+}
+
+.empty-state .secondary-button { margin-top: 12px; }
+
+@media (max-width: 620px) {
+  .search-clear { flex-basis: 44px; min-height: 44px; }
 }
