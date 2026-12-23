@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { History, ListChecks, Plus, RotateCcw, Trash2 } from 'lucide-react';
+import { History, ListChecks, Plus, RotateCcw, Search, Trash2, X } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 
 type HistoryEntry = {
@@ -16,6 +16,20 @@ const statusIcons = { added: Plus, deleted: Trash2, restored: RotateCcw };
 const PAGE_SIZE = 25;
 const dateFormat = new Intl.DateTimeFormat('es', { dateStyle: 'medium', timeStyle: 'short' });
 
+const filters = [
+  { value: 'all', label: 'Todos' },
+  { value: 'deleted', label: 'Borrados' },
+  { value: 'added', label: 'Agregados' },
+  { value: 'restored', label: 'Recuperados' },
+] as const;
+
+function historyQuery<Columns extends string>(columns: Columns, name: string, since: string) {
+  const query = supabase.from('guildtrace_map_history').select(columns);
+  if (name) query.ilike('map', `%${name.replace(/[\\%_*]/g, '\\$&')}%`);
+  if (since) query.gte('created_at', since);
+  return query;
+}
+
 export default function MapHistory({ online, onRestore }: {
   online: boolean;
   onRestore: () => Promise<void>;
@@ -27,26 +41,40 @@ export default function MapHistory({ online, onRestore }: {
   const [selectMode, setSelectMode] = useState(false);
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [allSelected, setAllSelected] = useState(false);
+  const [name, setName] = useState('');
+  const [searchInput, setSearchInput] = useState('');
+  const [period, setPeriod] = useState('all');
+  const [since, setSince] = useState('');
+  const [status, setStatus] = useState<typeof filters[number]['value']>('all');
+  const canSelect = status === 'all' || status === 'deleted';
+  const filtered = Boolean(name || since || status !== 'all');
   const [loadError, setLoadError] = useState(false);
   const [message, setMessage] = useState('');
   const load = useCallback(async (signal?: AbortSignal) => {
     setLoading(true);
-    const request = supabase.from('guildtrace_map_history')
-      .select('id, map, action, entries, created_at, restored_at')
+    const request = historyQuery('id, map, action, entries, created_at, restored_at', name, since)
       .order('id', { ascending: false })
       .range(0, limit);
+    if (status !== 'all') request.eq('action', status);
     const { data, error } = await (signal ? request.abortSignal(signal) : request);
     if (signal?.aborted) return;
     setLoadError(Boolean(error));
     if (!error) setEntries(data ?? []);
     setLoading(false);
-  }, [limit]);
+  }, [limit, name, since, status]);
 
   useEffect(() => {
     const controller = new AbortController();
     void load(controller.signal);
     return () => controller.abort();
   }, [load, online]);
+
+  function resetFilterResults() {
+    setSelected(new Set());
+    setAllSelected(false);
+    setLimit(PAGE_SIZE);
+    setMessage('');
+  }
 
   function toggleSelection(id: number) {
     const next = new Set(selected);
@@ -68,8 +96,7 @@ export default function MapHistory({ online, onRestore }: {
     let before: number | undefined;
     try {
       while (true) {
-        const query = supabase.from('guildtrace_map_history')
-          .select('id').eq('action', 'deleted').is('restored_at', null)
+        const query = historyQuery('id', name, since).eq('action', 'deleted').is('restored_at', null)
           .order('id', { ascending: false }).limit(100);
         const { data, error } = await (before === undefined ? query : query.lt('id', before));
         if (error) {
@@ -129,7 +156,45 @@ export default function MapHistory({ online, onRestore }: {
       <header className="history-heading">
         <h2 id="history-title">Historial de mapas</h2>
       </header>
-      <div className="history-selection">
+      <div className="history-filters">
+        <form className="history-search" role="search" onSubmit={(event) => {
+          event.preventDefault();
+          resetFilterResults();
+          setName(searchInput.trim());
+        }}>
+          <div className="search-wrap">
+            <Search size={17} aria-hidden="true" />
+            <input value={searchInput} disabled={busy} onChange={(event) => setSearchInput(event.target.value)}
+              aria-label="Buscar mapa en el historial" placeholder="Buscar un mapa en el historial" />
+            {(searchInput || name) && <button type="button" className="search-clear" aria-label="Limpiar búsqueda"
+              disabled={busy} onClick={() => {
+                resetFilterResults();
+                setSearchInput('');
+                setName('');
+              }}><X size={16} aria-hidden="true" /></button>}
+          </div>
+          <button className="secondary-button" disabled={busy}>Buscar</button>
+        </form>
+        <select className="history-period" aria-label="Periodo del historial" value={period} disabled={busy} onChange={(event) => {
+          const value = event.target.value;
+          resetFilterResults();
+          setPeriod(value);
+          setSince(value === 'all' ? '' : new Date(Date.now() - Number(value) * 86_400_000).toISOString());
+        }}>
+          <option value="all">Cualquier fecha</option>
+          <option value="7">Últimos 7 días</option>
+          <option value="30">Últimos 30 días</option>
+        </select>
+        <div className="history-status-filters" role="group" aria-label="Estado del mapa">
+          {filters.map((filter) => <button key={filter.value} className="secondary-button" aria-pressed={status === filter.value}
+            disabled={busy} onClick={() => {
+              resetFilterResults();
+              setStatus(filter.value);
+              if (filter.value === 'added' || filter.value === 'restored') setSelectMode(false);
+            }}>{filter.label}</button>)}
+        </div>
+      </div>
+      {canSelect && <div className="history-selection">
         {selectMode ? <>
           <button className="secondary-button" disabled={!online || loading || busy} onClick={() => void selectAll()}>
             {allSelected ? 'Deseleccionar todo' : 'Seleccionar todo'}
@@ -147,11 +212,11 @@ export default function MapHistory({ online, onRestore }: {
             setAllSelected(false);
           }}>Cancelar selección</button>
         </> : <button className="secondary-button" disabled={loading || busy} onClick={() => setSelectMode(true)}><ListChecks size={16} aria-hidden="true" /> Seleccionar mapas</button>}
-      </div>
+      </div>}
       <div role="status" className={message ? 'history-message' : 'sr-only'}>{message}</div>
       {loadError && <p role="alert" className="history-message">No se pudo cargar el historial. <button className="secondary-button" disabled={!online || loading || busy} onClick={() => void load()}>Reintentar</button></p>}
       {loading && <p role="status" className="history-message">Cargando historial…</p>}
-      {!loading && !loadError && entries.length === 0 && <div className="history-empty"><History size={25} aria-hidden="true" /><p>Todavía no hay movimientos registrados.</p></div>}
+      {!loading && !loadError && entries.length === 0 && <div className="history-empty"><History size={25} aria-hidden="true" /><p>{filtered ? 'No hay movimientos que coincidan con los filtros.' : 'Todavía no hay movimientos registrados.'}</p></div>}
       <ul className="history-list" aria-busy={loading}>
         {entries.slice(0, limit).map((entry) => {
           const recoverable = entry.action === 'deleted' && !entry.restored_at;
