@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
+  ClipboardPaste,
   ListChecks,
   History,
   Map as MapIcon,
@@ -77,6 +78,10 @@ function App() {
   const editorDialog = useRef<HTMLDialogElement>(null);
   const [mapName, setMapName] = useState('');
   const [guilds, setGuilds] = useState<Guild[]>([{ name: '' }]);
+  const [bulkGuilds, setBulkGuilds] = useState('');
+  const [bulkOpen, setBulkOpen] = useState(false);
+  const [bulkMessage, setBulkMessage] = useState('');
+  const bulkInput = useRef<HTMLTextAreaElement>(null);
   const [notice, setNotice] = useState('');
   const [saving, setSaving] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -86,7 +91,7 @@ function App() {
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saved' | 'error'>('idle');
   const [deleting, setDeleting] = useState(false);
   const [formBaseline, setFormBaseline] = useState(JSON.stringify(['', [{ name: '' }]]));
-  const dirty = JSON.stringify([mapName, guilds]) !== formBaseline;
+  const dirty = Boolean(bulkGuilds.trim()) || JSON.stringify([mapName, guilds]) !== formBaseline;
   const busy = saving || deleting;
 
   useEffect(() => {
@@ -217,6 +222,9 @@ function App() {
     setEditingMap(null);
     setMapName('');
     setGuilds([{ name: '' }]);
+    setBulkGuilds('');
+    setBulkOpen(false);
+    setBulkMessage('');
   }
 
   function canLeaveForm() {
@@ -269,11 +277,52 @@ function App() {
     setGuilds(initialGuilds);
   }
 
+  function addPastedGuilds() {
+    const existing = guilds.filter((guild) => guild.name.trim());
+    const keyFor = (name: string) => name.trim().normalize('NFC').toLocaleLowerCase('es');
+    const names = new Set(existing.map((guild) => keyFor(guild.name)));
+    const added: Guild[] = [];
+    let duplicates = 0;
+
+    for (const value of bulkGuilds.split(/[,\r\n]+/)) {
+      const name = value.trim();
+      if (!name) continue;
+      const key = keyFor(name);
+      if (names.has(key)) {
+        duplicates++;
+      } else {
+        names.add(key);
+        added.push({ name });
+      }
+    }
+
+    if (added.length) {
+      setGuilds([...existing, ...added]);
+      setBulkGuilds('');
+      setBulkOpen(false);
+      setFormError('');
+      requestAnimationFrame(() => guildInputs.current[existing.length]?.focus());
+    } else {
+      bulkInput.current?.focus();
+    }
+
+    const count = added.length === 1 ? '1 gremio listo para revisar.' : `${added.length} gremios listos para revisar.`;
+    const skipped = duplicates === 1 ? '1 duplicado omitido.' : `${duplicates} duplicados omitidos.`;
+    setBulkMessage(added.length ? `${count}${duplicates ? ` ${skipped}` : ''}`
+      : duplicates ? `Ya tienes esos gremios. ${skipped}` : 'Escribe o pega al menos un nombre.');
+  }
+
   async function saveEntry() {
     if (busy || !online) return;
     const name = mapName.trim();
     const cleanGuilds = toDbGuilds(guilds);
     setFormError('');
+    if (bulkGuilds.trim()) {
+      setFormError('Añade la lista pegada a los campos de gremios antes de guardar.');
+      setBulkOpen(true);
+      requestAnimationFrame(() => bulkInput.current?.focus());
+      return;
+    }
     if (!name) {
       setFormError('Escribe el nombre del mapa.');
       mapInput.current?.focus();
@@ -384,6 +433,30 @@ function App() {
           <div>
             <div className="field-label">Gremios <span className="field-count">{guilds.length}</span></div>
             <p className="field-hint">Se mostrarán en este mismo orden.</p>
+            <div className="guild-bulk">
+              <button type="button" className="secondary-button" aria-expanded={bulkOpen} aria-controls="guild-bulk-input"
+                onClick={() => {
+                  setBulkOpen(!bulkOpen);
+                  if (!bulkOpen) requestAnimationFrame(() => bulkInput.current?.focus());
+                }}>
+                <ClipboardPaste size={16} aria-hidden="true" /> Pegar lista de gremios
+              </button>
+              <div id="guild-bulk-input" hidden={!bulkOpen} className="guild-bulk-input">
+                <label htmlFor="guild-bulk-text">Separa los nombres con comas o saltos de línea.</label>
+                <textarea id="guild-bulk-text" ref={bulkInput} rows={3} value={bulkGuilds}
+                  placeholder="ifures, free ber, smogg" onChange={(event) => setBulkGuilds(event.target.value)} />
+                <div className="guild-bulk-actions">
+                  <button type="button" className="secondary-button" disabled={!bulkGuilds.trim()} onClick={addPastedGuilds}>Añadir a la lista</button>
+                  <button type="button" className="clear-button" onClick={() => {
+                    setBulkGuilds('');
+                    setBulkOpen(false);
+                    setBulkMessage('');
+                    setFormError('');
+                  }}>Cancelar</button>
+                </div>
+              </div>
+              <p className={bulkMessage ? 'field-hint guild-bulk-status' : 'sr-only'} role="status">{bulkMessage}</p>
+            </div>
             {guilds.map((guild, index) => (
               <div className="guild-input-row" key={index}>
                 <input
