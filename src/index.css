@@ -964,7 +964,6 @@ th { color: var(--muted); }
   color: var(--text);
   font: inherit;
 }
-.guild-bulk-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .guild-bulk-status { margin: 8px 0 0; }
 @media (max-width: 620px) {
   .guild-bulk-input textarea { font-size: 16px; }

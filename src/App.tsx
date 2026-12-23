@@ -76,9 +76,8 @@ function App() {
   const [formError, setFormError] = useState('');
   const editorDialog = useRef<HTMLDialogElement>(null);
   const [mapName, setMapName] = useState('');
-  const [guilds, setGuilds] = useState<Guild[]>([{ name: '' }]);
+  const [guilds, setGuilds] = useState<Guild[]>([]);
   const [bulkGuilds, setBulkGuilds] = useState('');
-  const [bulkOpen, setBulkOpen] = useState(false);
   const [bulkMessage, setBulkMessage] = useState('');
   const bulkInput = useRef<HTMLTextAreaElement>(null);
   const [notice, setNotice] = useState('');
@@ -89,7 +88,7 @@ function App() {
   const [dataError, setDataError] = useState(false);
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saved' | 'error'>('idle');
   const [deleting, setDeleting] = useState(false);
-  const [formBaseline, setFormBaseline] = useState(JSON.stringify(['', [{ name: '' }]]));
+  const [formBaseline, setFormBaseline] = useState(JSON.stringify(['', []]));
   const dirty = Boolean(bulkGuilds.trim()) || JSON.stringify([mapName, guilds]) !== formBaseline;
   const busy = saving || deleting;
 
@@ -217,12 +216,11 @@ function App() {
   function clearForm() {
     setEditorOpen(false);
     setFormError('');
-    setFormBaseline(JSON.stringify(['', [{ name: '' }]]));
+    setFormBaseline(JSON.stringify(['', []]));
     setEditingMap(null);
     setMapName('');
-    setGuilds([{ name: '' }]);
+    setGuilds([]);
     setBulkGuilds('');
-    setBulkOpen(false);
     setBulkMessage('');
   }
 
@@ -266,14 +264,13 @@ function App() {
   function beginEdit(item: MapEntry) {
     if (editingMap === item.id) return;
     if (!canLeaveForm()) return;
-    const initialGuilds = item.guilds.length ? item.guilds : [{ name: '' }];
-    setFormBaseline(JSON.stringify([item.map, initialGuilds]));
+    setFormBaseline(JSON.stringify([item.map, item.guilds]));
     setSaveStatus('idle');
     setEditorOpen(true);
     setNotice('');
     setEditingMap(item.id);
     setMapName(item.map);
-    setGuilds(initialGuilds);
+    setGuilds(item.guilds);
   }
 
   function addPastedGuilds() {
@@ -298,7 +295,6 @@ function App() {
     if (added.length) {
       setGuilds([...existing, ...added]);
       setBulkGuilds('');
-      setBulkOpen(false);
       setFormError('');
       requestAnimationFrame(() => guildInputs.current[existing.length]?.focus());
     } else {
@@ -318,8 +314,7 @@ function App() {
     setFormError('');
     if (bulkGuilds.trim()) {
       setFormError('Añade la lista pegada a los campos de gremios antes de guardar.');
-      setBulkOpen(true);
-      requestAnimationFrame(() => bulkInput.current?.focus());
+      bulkInput.current?.focus();
       return;
     }
     if (!name) {
@@ -329,7 +324,7 @@ function App() {
     }
     if (!cleanGuilds.length) {
       setFormError('Agrega al menos un gremio.');
-      guildInputs.current[0]?.focus();
+      bulkInput.current?.focus();
       return;
     }
     if (data.some((item) => item.id !== editingMap && searchText(item.map) === searchText(name))) {
@@ -431,7 +426,6 @@ function App() {
           </label>
           <div>
             <div className="field-label">Gremios <span className="field-count">{guilds.length}</span></div>
-            <p className="field-hint">Se mostrarán en este mismo orden.</p>
             {guilds.map((guild, index) => (
               <div className="guild-input-row" key={index}>
                 <input
@@ -447,40 +441,23 @@ function App() {
                   }
                   placeholder="Nombre del gremio"
                 />
-                {guilds.length > 1 && (
-                  <button
-                    type="button"
-                    className="remove-button"
-                    onClick={() => setGuilds(guilds.filter((_, itemIndex) => itemIndex !== index))}
-                    aria-label={`Quitar gremio ${index + 1}`}
-                  >
-                    <X size={16} />
-                  </button>
-                )}
+                <button
+                  type="button"
+                  className="remove-button"
+                  onClick={() => setGuilds(guilds.filter((_, itemIndex) => itemIndex !== index))}
+                  aria-label={`Quitar gremio ${index + 1}`}
+                >
+                  <X size={16} />
+                </button>
               </div>
             ))}
-            <div className="guild-bulk">
-              <button type="button" className="add-guild" aria-expanded={bulkOpen} aria-controls="guild-bulk-input"
-                onClick={() => {
-                  setBulkOpen(!bulkOpen);
-                  if (!bulkOpen) requestAnimationFrame(() => bulkInput.current?.focus());
-                }}>
+            <div className="guild-bulk-input">
+              <label htmlFor="guild-bulk-text">Escribe o pega nombres separados por comas o saltos de línea.</label>
+              <textarea id="guild-bulk-text" ref={bulkInput} rows={3} value={bulkGuilds}
+                onChange={(event) => setBulkGuilds(event.target.value)} />
+              <button type="button" className="add-guild" disabled={!bulkGuilds.trim()} onClick={addPastedGuilds}>
                 <Plus size={15} aria-hidden="true" /> Agregar gremios
               </button>
-              <div id="guild-bulk-input" hidden={!bulkOpen} className="guild-bulk-input">
-                <label htmlFor="guild-bulk-text">Separa los nombres con comas o saltos de línea.</label>
-                <textarea id="guild-bulk-text" ref={bulkInput} rows={3} value={bulkGuilds}
-                  onChange={(event) => setBulkGuilds(event.target.value)} />
-                <div className="guild-bulk-actions">
-                  <button type="button" className="secondary-button" disabled={!bulkGuilds.trim()} onClick={addPastedGuilds}>Añadir a la lista</button>
-                  <button type="button" className="clear-button" onClick={() => {
-                    setBulkGuilds('');
-                    setBulkOpen(false);
-                    setBulkMessage('');
-                    setFormError('');
-                  }}>Cancelar</button>
-                </div>
-              </div>
               <p className={bulkMessage ? 'field-hint guild-bulk-status' : 'sr-only'} role="status">{bulkMessage}</p>
             </div>
           </div>
